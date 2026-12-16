@@ -8,6 +8,8 @@ import { openDatabase, type HedwigDb } from './db.js';
 import { createGmailCleanupGateway } from './gateway/gmail-cleanup-gateway.js';
 import { createGmailMailGateway } from './gateway/gmail-mail-gateway.js';
 import type { MailGateway } from './gateway/mail-gateway.js';
+import { createMailAnswerer } from './mail-questions/answerer.js';
+import { createMailQuestionService } from './mail-questions/service.js';
 import type { Notifier } from './notifications/notifier.js';
 import { createOutboxDrain } from './notifications/outbox-worker.js';
 import { createTelegramNotifier } from './notifications/telegram-notifier.js';
@@ -57,6 +59,14 @@ async function main(): Promise<void> {
         wakeOutbox
       }
     );
+    const answerer = createMailAnswerer(config);
+    const questions = answerer && createMailQuestionService(db, mailGateway, answerer, notifier, {
+      botId: bot.id,
+      ownerUserId: config.telegram.ownerUserId,
+      chatId: config.telegram.chatId,
+      timezone: config.digest.timezone,
+      wakeOutbox
+    });
     const poller = await startTelegramPolling(db, api, notifier, {
       botUsername: bot.username,
       botId: bot.id,
@@ -65,18 +75,22 @@ async function main(): Promise<void> {
       timezone: config.digest.timezone,
       accounts: config.google.accounts,
       wakeOutbox,
-      features: cleanup ? [cleanup] : []
+      // Cleanup comes first: questions answers any reply that nothing else recognizes.
+      features: [cleanup, questions].filter((feature) => feature !== undefined),
+      questionsEnabled: questions !== undefined
     });
     let stopDaemon: (() => void) | undefined;
     function shutdown(): void {
       stopDaemon?.();
       cleanup?.stop();
+      questions?.stop();
       poller.stop();
     }
     try {
       stopDaemon = scheduleDaemon(config, db, mailGateway, notifier, wakeOutbox);
       daemonStarted = true;
       cleanup?.resume();
+      questions?.resume();
       process.once('SIGINT', shutdown);
       process.once('SIGTERM', shutdown);
       await poller.done;

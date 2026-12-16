@@ -58,7 +58,8 @@ type CleanupOptions = {
   wakeOutbox(): void;
 };
 
-export type CleanupService = TelegramFeature & {
+export type CleanupService = Omit<TelegramFeature, 'handleCallback'> & {
+  handleCallback(data: string, callbackId: string): TelegramFeatureReply | undefined;
   resume(): void;
   stop(): void;
   // Resolves when no background work is left.
@@ -271,6 +272,7 @@ export function createCleanupService(
     },
 
     handleReply(text, repliedMessageId) {
+      if (repliedMessageId === undefined) return undefined;
       const key = findNotificationKey(db, notifier, 'realtime', String(repliedMessageId));
       const id = key && batchIdFromKey(key);
       if (!id) return undefined;

@@ -24,7 +24,8 @@ export type TelegramView =
   | { kind: 'overview'; snapshotId: number }
   | { kind: 'section'; list: TelegramListPage }
   | { kind: 'mail'; mail: TelegramMailView }
-  | { kind: 'body'; mail: TelegramMailView; page: number };
+  | { kind: 'body'; mail: TelegramMailView; page: number }
+  | { kind: 'ask'; mail: TelegramMailView };
 
 const LEASE_MS = 75_000;
 // Telegram retains updates for 24 hours and can pick a new, lower update ID
@@ -88,6 +89,15 @@ export function migrateTelegramStore(db: HedwigDb): void {
     );
     create index if not exists idx_telegram_view_tokens_expires
       on telegram_view_tokens(expires_at);
+
+    -- The mail a message currently shows, so a reply to it can be understood.
+    create table if not exists telegram_message_mails (
+      destination text not null,
+      message_id integer not null,
+      mail_id text not null,
+      expires_at integer not null,
+      primary key (destination, message_id)
+    );
   `);
 }
 
@@ -159,11 +169,31 @@ export function findTelegramView(db: HedwigDb, chat: TelegramPrivateChat, action
   return row && JSON.parse(row.viewJson) as TelegramView;
 }
 
+export function saveTelegramMessageMail(db: HedwigDb, chat: TelegramPrivateChat, messageId: number, view: TelegramView): void {
+  const destination = telegramDestination(chat);
+  if (!('mail' in view)) {
+    db.prepare('delete from telegram_message_mails where destination = ? and message_id = ?').run(destination, messageId);
+    return;
+  }
+  db.prepare(`
+    insert into telegram_message_mails (destination, message_id, mail_id, expires_at) values (?, ?, ?, ?)
+    on conflict(destination, message_id) do update set mail_id = excluded.mail_id, expires_at = excluded.expires_at
+  `).run(destination, messageId, view.mail.mailId, Date.now() + CALLBACK_TTL_MS);
+}
+
+export function findTelegramMessageMail(db: HedwigDb, chat: TelegramPrivateChat, messageId: number): string | undefined {
+  const row = db.prepare(`
+    select mail_id as mailId from telegram_message_mails where destination = ? and message_id = ? and expires_at > ?
+  `).get(telegramDestination(chat), messageId, Date.now()) as { mailId: string } | undefined;
+  return row?.mailId;
+}
+
 export function pruneTelegramViews(db: HedwigDb): void {
   const now = Date.now();
   db.prepare('delete from telegram_view_tokens where expires_at <= ?').run(now);
   db.prepare('delete from telegram_digest_snapshots where expires_at <= ?').run(now);
   db.prepare('delete from telegram_preview_tokens where expires_at <= ?').run(now);
+  db.prepare('delete from telegram_message_mails where expires_at <= ?').run(now);
 }
 
 export function acquireTelegramLease(db: HedwigDb, botId: number, now = Date.now()): string {
