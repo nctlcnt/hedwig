@@ -1,5 +1,6 @@
 import type { InlineKeyboardButton, InlineKeyboardMarkup } from 'grammy/types';
-import { getCachedEmailPreview, getStoredGmailUrl, type HedwigDb } from '../db.js';
+import { getCachedEmailPreview, getStoredMessage, type HedwigDb } from '../db.js';
+import { MAIL_QUESTION_PRESETS, type MailQuestionPreset } from '../mail-questions/presets.js';
 import type { DeliveryPart } from '../notifications/notifier.js';
 import type { Category, DigestReport, GmailAccountConfig } from '../types.js';
 import {
@@ -55,14 +56,20 @@ export function telegramDigestOverview(
   return digestOverview(db, chat, saveTelegramDigestSnapshot(db, chat, { date: digest.date, overview, sections }, scheduled));
 }
 
-export function renderTelegramView(db: HedwigDb, chat: TelegramPrivateChat, view: TelegramView): TelegramMessage | undefined {
+export function renderTelegramView(
+  db: HedwigDb,
+  chat: TelegramPrivateChat,
+  view: TelegramView,
+  questionsEnabled = false
+): TelegramMessage | undefined {
   if (view.kind === 'overview' || view.kind === 'section') {
     const snapshotId = view.kind === 'overview' ? view.snapshotId : view.list.snapshotId;
     const snapshot = findTelegramDigestSnapshot(db, chat, { id: snapshotId });
     if (!snapshot) return undefined;
     return view.kind === 'overview' ? digestOverview(db, chat, snapshot) : renderSection(db, chat, snapshot, view.list);
   }
-  return renderMail(db, chat, view.mail, view.kind === 'body' ? view.page : undefined);
+  if (view.kind === 'ask') return questionsEnabled ? renderQuestionMenu(db, chat, view) : undefined;
+  return renderMail(db, chat, view.mail, questionsEnabled, view.kind === 'body' ? view.page : undefined);
 }
 
 type Snapshot = NonNullable<ReturnType<typeof findTelegramDigestSnapshot>>;
@@ -104,10 +111,26 @@ function renderSection(db: HedwigDb, chat: TelegramPrivateChat, snapshot: Snapsh
   return { text, keyboard: { inline_keyboard: buttons } };
 }
 
+function renderQuestionMenu(db: HedwigDb, chat: TelegramPrivateChat, view: TelegramView & { kind: 'ask' }): TelegramMessage | undefined {
+  const message = getStoredMessage(db, view.mail.mailId);
+  if (!message) return undefined;
+  const expiresAt = view.mail.list && findTelegramDigestSnapshot(db, chat, { id: view.mail.list.snapshotId })?.expiresAt;
+  const token = telegramViewToken(db, chat, view, expiresAt);
+  const presets = Object.keys(MAIL_QUESTION_PRESETS) as MailQuestionPreset[];
+  return {
+    text: `${limitTelegramText(message.subject || '无标题', 250)}\n\n您想了解什么？点击下面的问题，或者直接回复这条消息提问。`,
+    keyboard: { inline_keyboard: [
+      ...presets.map((preset) => [{ text: MAIL_QUESTION_PRESETS[preset], callback_data: `ask:${preset}:${token}` }]),
+      [viewButton(db, chat, '返回邮件详情', { kind: 'mail', mail: view.mail }, expiresAt)]
+    ] }
+  };
+}
+
 function renderMail(
   db: HedwigDb,
   chat: TelegramPrivateChat,
   mail: TelegramMailView,
+  questionsEnabled: boolean,
   bodyPage?: number
 ): TelegramMessage | undefined {
   const snapshot = mail.list && findTelegramDigestSnapshot(db, chat, { id: mail.list.snapshotId });
@@ -117,8 +140,9 @@ function renderMail(
   const back = bodyPage !== undefined ? button('返回邮件详情', details)
     : mail.list ? button('返回分类', { kind: 'section', list: mail.list }) : undefined;
   const preview = getCachedEmailPreview(db, mail.mailId);
-  const gmail = gmailButton(preview?.gmailUrl || getStoredGmailUrl(db, mail.mailId));
-  const footer: InlineKeyboardButton[][] = [back, gmail].filter((item) => item !== undefined).map((item) => [item]);
+  const gmail = gmailButton(preview?.gmailUrl || getStoredMessage(db, mail.mailId)?.gmailUrl);
+  const ask = questionsEnabled ? button('问 AI', { kind: 'ask', mail }) : undefined;
+  const footer: InlineKeyboardButton[][] = [ask, back, gmail].filter((item) => item !== undefined).map((item) => [item]);
   if (!preview) {
     return { text: '邮件正文缓存已过期。', keyboard: { inline_keyboard: footer } };
   }
