@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import type { Database as DatabaseType } from 'better-sqlite3';
+import { migrateCleanupStore } from './cleanup/store.js';
 import { buildGmailMessageUrl } from './gmail-url.js';
 import { migrateNotificationOutbox } from './notifications/outbox-store.js';
 import { migrateTelegramStore } from './telegram/store.js';
@@ -512,6 +513,7 @@ function migrate(db: HedwigDb): void {
   migrateMessageClassificationsUniqueConstraint(db);
   migrateNotificationOutbox(db);
   migrateTelegramStore(db);
+  migrateCleanupStore(db);
   deleteExpiredEmailBodyCache(db);
 }
 

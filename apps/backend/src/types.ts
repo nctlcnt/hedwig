@@ -41,7 +41,16 @@ export type AppConfig = {
   database: {
     path: string;
   };
+  // Absent unless CLEANUP_ENABLED=true. Without it, no Gmail mutation is reachable.
+  cleanup?: CleanupConfig;
   telegram: TelegramConfig;
+};
+
+export type CleanupConfig = {
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  lookbackDays: number;
 };
 
 export type LlmClassifierConfig = {

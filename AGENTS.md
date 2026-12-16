@@ -100,7 +100,7 @@ End with `Fixes HED-123` on its own line.
 
 ## Security & Configuration Tips
 
-Copy `.env.example` to `.env` and keep secrets out of git. Required integrations include Gmail OAuth credentials and Telegram bot/chat values; DeepSeek is optional when `CLASSIFIER_PROVIDER=rule`. The Gmail scope should remain `https://www.googleapis.com/auth/gmail.modify`; the service labels messages and marks digested messages read, but must not reply, delete, archive, trash, or access Drive.
+Copy `.env.example` to `.env` and keep secrets out of git. Required integrations include Gmail OAuth credentials and Telegram bot/chat values; DeepSeek is optional when `CLASSIFIER_PROVIDER=rule`. Gmail access is `gmail.readonly` by default, and syncing and digests must never change Gmail. Only the optional cleanup feature (`CLEANUP_ENABLED=true`, LT-197) may use `gmail.modify`, and only to trash, archive, or undo either for messages the owner confirmed in Telegram. Hedwig must not reply, send, mark read, permanently delete, or access Drive.
 
 ## Linear connection
 本项目的 issue 跟踪在 Linear 上

@@ -3,14 +3,18 @@ import type { gmail_v1 } from 'googleapis';
 import { buildGmailMessageUrl } from './gmail-url.js';
 import type { AppConfig, EmailMessage, GmailAccountConfig, GmailClient } from './types.js';
 
-export function createGmailClient(config: AppConfig, account: GmailAccountConfig): GmailClient {
+export function createGmailAuth(config: AppConfig, account: GmailAccountConfig) {
   const auth = new google.auth.OAuth2(
     config.google.clientId,
     config.google.clientSecret,
     config.google.redirectUri
   );
   auth.setCredentials({ refresh_token: account.refreshToken });
-  return google.gmail({ version: 'v1', auth });
+  return auth;
+}
+
+export function createGmailClient(config: AppConfig, account: GmailAccountConfig): GmailClient {
+  return google.gmail({ version: 'v1', auth: createGmailAuth(config, account) });
 }
 
 export async function getCurrentUser(gmail: GmailClient): Promise<string> {

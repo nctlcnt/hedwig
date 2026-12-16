@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { CallbackQuery, Update } from 'grammy/types';
+import type { CallbackQuery, Message, Update } from 'grammy/types';
 import { DateTime } from 'luxon';
 import { getLastSyncAt, setSummaryLanguage, type HedwigDb } from '../db.js';
 import { readTodayDigest } from '../digest.js';
@@ -8,6 +8,7 @@ import { enqueueNotification, getNotificationStatus } from '../notifications/out
 import { normalizeSummaryLanguage } from '../summary-language.js';
 import type { GmailAccountConfig } from '../types.js';
 import { editTelegramMessage, grammySignal, telegramRequest, validateTelegramPollingMode, type TelegramApi } from './api.js';
+import type { TelegramFeature, TelegramFeatureReply } from './feature.js';
 import { renderTelegramView, telegramDigestOverview, telegramMessagePart, type TelegramMessage } from './views.js';
 import {
   acquireTelegramLease,
@@ -28,6 +29,7 @@ type TelegramPollingOptions = TelegramPrivateChat & {
   timezone: string;
   accounts: ReadonlyArray<Pick<GmailAccountConfig, 'id' | 'displayName'>>;
   wakeOutbox(): void;
+  features?: TelegramFeature[];
 };
 
 const CALLBACK_ANSWER_TIMEOUT_MS = 2500;
@@ -112,10 +114,11 @@ async function handleUpdate(
   if (update.callback_query) await handleCallback(db, api, options, update.callback_query, signal);
   if (signal.aborted) return;
 
-  const enqueued = db.transaction(() => {
+  const handled = db.transaction(() => {
     const message = update.message;
-    const reply = message?.text && isOwnerChat(options, message.from?.id, message.chat)
-      ? commandReply(db, notifier, options, message.text) : undefined;
+    const result = message?.text && isOwnerChat(options, message.from?.id, message.chat)
+      ? textReply(db, notifier, options, message, message.text, update.update_id) : undefined;
+    const reply = result?.message;
     if (reply && message) {
       const key = JSON.stringify(['telegram-reply', options.botId, update.update_id, message.message_id]);
       enqueueNotification(db, notifier, 'realtime', key, [telegramMessagePart(reply)]);
@@ -123,9 +126,11 @@ async function handleUpdate(
     // Command side effects and their offset commit together. Button edits
     // finish first and can be replayed if the offset was not committed.
     saveTelegramOffset(db, options.botId, lease, update.update_id + 1);
-    return reply !== undefined;
+    return result;
   }).immediate();
-  if (enqueued) options.wakeOutbox();
+  if (!handled) return;
+  options.wakeOutbox();
+  handled.run?.();
 }
 
 async function handleCallback(
@@ -138,8 +143,13 @@ async function handleCallback(
   const source = callback.message;
   const ownMessage = source && source.date !== 0 && 'from' in source && source.from?.id === options.botId;
   const authorized = ownMessage && isOwnerChat(options, callback.from.id, source.chat) && isTelegramChatReady(db, options);
-  const view = authorized && findTelegramView(db, options, callback.data ?? '');
-  const message = view ? renderTelegramView(db, options, view) : undefined;
+  const data = callback.data ?? '';
+  const view = authorized && findTelegramView(db, options, data);
+  const result = !authorized ? undefined
+    : view ? viewReply(renderTelegramView(db, options, view))
+      : firstReply(options.features, (feature) => feature.handleCallback?.(data, callback.id));
+  const message = result?.message;
+  result?.run?.();
   const text = !authorized ? '此操作不可用。' : !message ? '按钮已过期或无效。' : undefined;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(CALLBACK_ANSWER_TIMEOUT_MS)]);
   // Acknowledgement and editing are independent. Only a failed edit can require replay.
@@ -157,26 +167,56 @@ async function handleCallback(
   }
 }
 
-function commandReply(db: HedwigDb, notifier: Notifier, options: TelegramPollingOptions, text: string): TelegramMessage | undefined {
+function viewReply(message: TelegramMessage | undefined): TelegramFeatureReply | undefined {
+  return message && { message };
+}
+
+function firstReply(
+  features: TelegramFeature[] | undefined,
+  handle: (feature: TelegramFeature) => TelegramFeatureReply | undefined
+): TelegramFeatureReply | undefined {
+  for (const feature of features ?? []) {
+    const reply = handle(feature);
+    if (reply) return reply;
+  }
+  return undefined;
+}
+
+function textReply(
+  db: HedwigDb,
+  notifier: Notifier,
+  options: TelegramPollingOptions,
+  message: Message,
+  text: string,
+  updateId: number
+): TelegramFeatureReply | undefined {
+  const reply = commandReply(db, notifier, options, text);
+  if (reply) return reply;
+  const replied = message.reply_to_message;
+  if (text.trim().startsWith('/') || replied?.from?.id !== options.botId || !isTelegramChatReady(db, options)) return undefined;
+  return firstReply(options.features, (feature) => feature.handleReply?.(text, replied.message_id, updateId));
+}
+
+function commandReply(db: HedwigDb, notifier: Notifier, options: TelegramPollingOptions, text: string): TelegramFeatureReply | undefined {
   const match = /^\/([a-z_]+)(?:@(\w+))?(?:\s+([\s\S]*))?$/i.exec(text.trim());
   if (!match || (match[2] && match[2].toLowerCase() !== options.botUsername.toLowerCase())) return undefined;
   const command = match[1]?.toLowerCase();
   if (command === 'start') {
     markTelegramChatReady(db, options);
-    return { text: 'Hedwig 已连接。使用 /today 查看今日摘要，或用 /status 查看同步和投递状态。' };
+    return { message: { text: 'Hedwig 已连接。使用 /today 查看今日摘要，或用 /status 查看同步和投递状态。' } };
   }
   if (!isTelegramChatReady(db, options)) return undefined;
   switch (command) {
     case 'today':
-      return telegramDigestOverview(db, options, readTodayDigest(db, options.timezone), options.accounts, false);
+      return { message: telegramDigestOverview(db, options, readTodayDigest(db, options.timezone), options.accounts, false) };
     case 'status': {
       const lastSync = getLastSyncAt(db);
       const { lastSentAt, pending } = getNotificationStatus(db, notifier);
-      return { text: [
+      return { message: { text: [
         `最近同步：${formatStatusTime(lastSync ? DateTime.fromISO(lastSync) : null, options.timezone)}`,
         `最近成功投递：${formatStatusTime(lastSentAt === null ? null : DateTime.fromMillis(lastSentAt), options.timezone)}`,
         `待投递或重试：${pending} 条`
-      ].join('\n') };
+      ].join('\n') } };
     }
     case 'summary_language': {
       let language: string;
@@ -184,13 +224,15 @@ function commandReply(db: HedwigDb, notifier: Notifier, options: TelegramPolling
         language = normalizeSummaryLanguage(match[3] ?? '');
       } catch (error) {
         if (!(error instanceof Error)) throw error;
-        return { text: `${error.message}。例如 /summary_language English` };
+        return { message: { text: `${error.message}。例如 /summary_language English` } };
       }
       setSummaryLanguage(db, language);
-      return { text: `之后生成的摘要将使用 ${language}。` };
+      return { message: { text: `之后生成的摘要将使用 ${language}。` } };
     }
   }
-  return undefined;
+  const reply = firstReply(options.features, (feature) => feature.handleCommand?.(command ?? '', match[3] ?? ''));
+  if (!reply && command?.startsWith('cleanup')) return { message: { text: '清理功能尚未启用。' } };
+  return reply;
 }
 
 function formatStatusTime(time: DateTime | null, timezone: string): string {
