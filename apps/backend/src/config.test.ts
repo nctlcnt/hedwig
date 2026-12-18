@@ -29,6 +29,20 @@ try {
   assert.throws(() => loadConfig(), /Discord delivery was removed/);
   delete process.env.MESSAGING_PROVIDER;
 
+  // Gmail changes stay off unless they are enabled explicitly.
+  assert.equal(telegramConfig.cleanup, undefined);
+  process.env.CLEANUP_ENABLED = 'yes';
+  assert.throws(() => loadConfig(), /CLEANUP_ENABLED must be/);
+  process.env.CLEANUP_ENABLED = 'true';
+  process.env.CLASSIFIER_API_KEY = 'other-provider-key';
+  process.env.CLASSIFIER_API_BASE_URL = 'https://api.deepseek.com';
+  assert.throws(() => loadConfig(), /CLEANUP_GEMINI_API_KEY is required/);
+  process.env.CLASSIFIER_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai';
+  assert.equal(loadConfig().cleanup?.apiKey, 'other-provider-key');
+  process.env.CLEANUP_GEMINI_API_KEY = 'gemini-key';
+  assert.equal(loadConfig().cleanup?.apiKey, 'gemini-key');
+  assert.equal(loadConfig().cleanup?.lookbackDays, 30);
+
   process.env.TELEGRAM_CHAT_ID = '-1001234567890';
   assert.throws(() => loadConfig(), /TELEGRAM_CHAT_ID must be a positive private Telegram ID/);
   process.env.TELEGRAM_CHAT_ID = '123456789012345';

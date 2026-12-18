@@ -10,7 +10,7 @@
     "messaging:check": "tsx apps/backend/scripts/check-messaging.ts",
     "probe:deepseek": "tsx apps/backend/scripts/deepseek-probe.ts",
     "cleanup": "tsx apps/backend/scripts/cleanup.ts",
-    "test": "tsx apps/backend/src/alerts.test.ts && tsx apps/backend/src/db.test.ts && tsx apps/backend/src/classifier.test.ts && tsx apps/backend/src/classification-batch.test.ts && tsx apps/backend/src/classification-batch-validation.test.ts && tsx apps/backend/src/digest.test.ts && tsx apps/backend/src/gmail.test.ts && tsx apps/backend/src/summary-language.test.ts && tsx apps/backend/src/llm/openai-compatible-classifier.test.ts && tsx apps/backend/src/config.test.ts && tsx apps/backend/src/notifications/outbox.test.ts && tsx apps/backend/src/telegram/poller.test.ts",
+    "test": "tsx apps/backend/src/alerts.test.ts && tsx apps/backend/src/db.test.ts && tsx apps/backend/src/classifier.test.ts && tsx apps/backend/src/classification-batch.test.ts && tsx apps/backend/src/classification-batch-validation.test.ts && tsx apps/backend/src/digest.test.ts && tsx apps/backend/src/gmail.test.ts && tsx apps/backend/src/summary-language.test.ts && tsx apps/backend/src/llm/openai-compatible-classifier.test.ts && tsx apps/backend/src/config.test.ts && tsx apps/backend/src/notifications/outbox.test.ts && tsx apps/backend/src/telegram/poller.test.ts && tsx apps/backend/src/cleanup/cleanup.test.ts",
     "check": "tsc --noEmit"
   },
   "dependencies": {

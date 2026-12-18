@@ -5,7 +5,11 @@ import { stdin as input, stdout as output } from 'node:process';
 import 'dotenv/config';
 import { google } from 'googleapis';
 
-const scope = 'https://www.googleapis.com/auth/gmail.readonly';
+// Cleanup is the only feature that changes Gmail, so the wider scope is
+// requested only when it is enabled.
+const scope = process.env.CLEANUP_ENABLED?.trim() === 'true'
+  ? 'https://www.googleapis.com/auth/gmail.modify'
+  : 'https://www.googleapis.com/auth/gmail.readonly';
 const accountId = process.argv[2];
 const accountName = process.argv[3] || accountId;
 const accountsPath = process.env.GMAIL_ACCOUNTS_JSON || 'config/gmail-accounts.json';

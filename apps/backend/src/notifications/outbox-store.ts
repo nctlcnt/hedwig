@@ -114,6 +114,22 @@ export function enqueueNotification(
   }).immediate();
 }
 
+// Identifies which notification a sent message belongs to.
+export function findNotificationKey(
+  db: HedwigDb,
+  notifier: Destinations,
+  kind: NotificationKind,
+  messageId: string
+): string | undefined {
+  const destination = kind === 'digest' ? notifier.digestDestination : notifier.realtimeDestination;
+  const row = db.prepare(`
+    select notification_key as key from notification_outbox
+    where platform = ? and destination = ? and kind = ? and message_id = ?
+    order by id desc limit 1
+  `).get(notifier.platform, destination, kind, messageId) as { key: string } | undefined;
+  return row?.key;
+}
+
 export function claimDelivery(db: HedwigDb, notifier: Destinations, now: number): ClaimedDelivery | undefined {
   return db.transaction(() => {
     const row = db.prepare(`

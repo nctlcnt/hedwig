@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { existsSync, readFileSync } from 'node:fs';
-import type { AppConfig, GmailAccountConfig, LlmClassifierConfig, TelegramConfig } from './types.js';
+import type { AppConfig, CleanupConfig, GmailAccountConfig, LlmClassifierConfig, TelegramConfig } from './types.js';
 
 function required(name: string): string {
   const value = process.env[name];
@@ -64,7 +64,27 @@ export function loadConfig(): AppConfig {
     database: {
       path: process.env.SQLITE_PATH || 'data/hedwig.db'
     },
+    cleanup: loadCleanupConfig(),
     telegram: loadTelegramConfig()
+  };
+}
+
+const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
+
+function loadCleanupConfig(): CleanupConfig | undefined {
+  const enabled = process.env.CLEANUP_ENABLED?.trim() || 'false';
+  if (enabled === 'false') return undefined;
+  if (enabled !== 'true') throw new Error('CLEANUP_ENABLED must be "true" or "false"');
+  // The classifier key is reused only when it already belongs to the Gemini API.
+  const classifierKey = process.env.CLASSIFIER_API_BASE_URL?.startsWith('https://generativelanguage.googleapis.com/')
+    ? process.env.CLASSIFIER_API_KEY : undefined;
+  const apiKey = process.env.CLEANUP_GEMINI_API_KEY || classifierKey;
+  if (!apiKey) throw new Error('CLEANUP_GEMINI_API_KEY is required when CLEANUP_ENABLED=true');
+  return {
+    apiKey,
+    baseUrl: GEMINI_API_BASE_URL,
+    model: process.env.CLEANUP_DECISION_MODEL || 'gemini-decision-2',
+    lookbackDays: integer('CLEANUP_LOOKBACK_DAYS', 30)
   };
 }
 
