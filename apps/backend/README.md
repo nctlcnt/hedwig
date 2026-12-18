@@ -51,6 +51,13 @@ classification emits exactly one summary sentence plus zero to three attention
 points and suggested actions; these structured details are shown on the
 message detail page.
 
+Mail questions (`src/mail-questions/`) use the classifier's text model and its
+fallback. Each question is stored in `mail_questions` before the model is called,
+so a replayed Telegram update is not answered twice and a pending question
+resumes after a restart. The model has no tools; mail text is passed as untrusted
+data. Expired bodies are read from Gmail again. Rows are deleted at startup once
+they are 30 days old.
+
 Operational problems — cron exceptions, per-account processing failures, delivery failures, and classifier rule-fallbacks — are sent to the private group `TELEGRAM_DEBUG_CHAT_ID` when set. They are deduped by signature: the same problem is silenced for `TELEGRAM_DEBUG_COOLDOWN_MINUTES` (default 60) after it fires. Alert texts never include mail content. Without the group, every occurrence is only logged as `Operational alert not sent (no alert destination configured)`.
 
 Gmail refresh tokens are read once at startup; restart the daemon after running `npm run google:auth` for an existing account.

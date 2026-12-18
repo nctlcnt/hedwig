@@ -8,7 +8,7 @@ import { enqueueNotification, getNotificationStatus } from '../notifications/out
 import { normalizeSummaryLanguage } from '../summary-language.js';
 import type { GmailAccountConfig } from '../types.js';
 import { editTelegramMessage, grammySignal, telegramRequest, validateTelegramPollingMode, type TelegramApi } from './api.js';
-import type { TelegramFeature, TelegramFeatureReply } from './feature.js';
+import type { TelegramFeature, TelegramFeatureReply, TelegramFeatureToast } from './feature.js';
 import { renderTelegramView, telegramDigestOverview, telegramMessagePart, type TelegramMessage } from './views.js';
 import {
   acquireTelegramLease,
@@ -18,6 +18,7 @@ import {
   pruneTelegramViews,
   releaseTelegramLease,
   renewTelegramLease,
+  saveTelegramMessageMail,
   saveTelegramOffset,
   telegramOffset,
   type TelegramPrivateChat
@@ -30,6 +31,7 @@ type TelegramPollingOptions = TelegramPrivateChat & {
   accounts: ReadonlyArray<Pick<GmailAccountConfig, 'id' | 'displayName'>>;
   wakeOutbox(): void;
   features?: TelegramFeature[];
+  questionsEnabled?: boolean;
 };
 
 const CALLBACK_ANSWER_TIMEOUT_MS = 2500;
@@ -146,11 +148,11 @@ async function handleCallback(
   const data = callback.data ?? '';
   const view = authorized && findTelegramView(db, options, data);
   const result = !authorized ? undefined
-    : view ? viewReply(renderTelegramView(db, options, view))
+    : view ? viewReply(renderTelegramView(db, options, view, options.questionsEnabled))
       : firstReply(options.features, (feature) => feature.handleCallback?.(data, callback.id));
-  const message = result?.message;
+  const message = result && 'message' in result ? result.message : undefined;
   result?.run?.();
-  const text = !authorized ? '此操作不可用。' : !message ? '按钮已过期或无效。' : undefined;
+  const text = !authorized ? '此操作不可用。' : !result ? '按钮已过期或无效。' : 'toast' in result ? result.toast : undefined;
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(CALLBACK_ANSWER_TIMEOUT_MS)]);
   // Acknowledgement and editing are independent. Only a failed edit can require replay.
   const acknowledgment = telegramRequest('answerCallbackQuery',
@@ -162,6 +164,7 @@ async function handleCallback(
   }
   try {
     await editTelegramMessage(api, options.chatId, source.message_id, message, signal);
+    if (view) saveTelegramMessageMail(db, options, source.message_id, view);
   } catch (error) {
     if (!(error instanceof DeliveryError) || (error.status !== 400 && error.status !== 403)) throw error;
   }
@@ -171,10 +174,10 @@ function viewReply(message: TelegramMessage | undefined): TelegramFeatureReply |
   return message && { message };
 }
 
-function firstReply(
+function firstReply<T extends TelegramFeatureReply | TelegramFeatureToast>(
   features: TelegramFeature[] | undefined,
-  handle: (feature: TelegramFeature) => TelegramFeatureReply | undefined
-): TelegramFeatureReply | undefined {
+  handle: (feature: TelegramFeature) => T | undefined
+): T | undefined {
   for (const feature of features ?? []) {
     const reply = handle(feature);
     if (reply) return reply;
@@ -192,9 +195,14 @@ function textReply(
 ): TelegramFeatureReply | undefined {
   const reply = commandReply(db, notifier, options, text);
   if (reply) return reply;
-  const replied = message.reply_to_message;
-  if (text.trim().startsWith('/') || replied?.from?.id !== options.botId || !isTelegramChatReady(db, options)) return undefined;
-  return firstReply(options.features, (feature) => feature.handleReply?.(text, replied.message_id, updateId));
+  if (text.trim().startsWith('/') || !isTelegramChatReady(db, options)) return undefined;
+  const replied = message.reply_to_message?.from?.id === options.botId ? message.reply_to_message.message_id : undefined;
+  const mention = `@${options.botUsername}`.toLowerCase();
+  const words = text.trim().split(/\s+/);
+  const mentioned = words.some((word) => word.toLowerCase() === mention);
+  if (replied === undefined && !mentioned) return undefined;
+  const body = mentioned ? words.filter((word) => word.toLowerCase() !== mention).join(' ') : text;
+  return firstReply(options.features, (feature) => feature.handleReply?.(body, replied, updateId));
 }
 
 function commandReply(db: HedwigDb, notifier: Notifier, options: TelegramPollingOptions, text: string): TelegramFeatureReply | undefined {

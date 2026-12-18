@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import type { Database as DatabaseType } from 'better-sqlite3';
 import { migrateCleanupStore } from './cleanup/store.js';
 import { buildGmailMessageUrl } from './gmail-url.js';
+import { migrateMailQuestionStore } from './mail-questions/store.js';
 import { migrateNotificationOutbox } from './notifications/outbox-store.js';
 import { migrateTelegramStore } from './telegram/store.js';
 import type {
@@ -388,13 +389,27 @@ export function getCachedEmailPreview(db: HedwigDb, mailId: string): CachedEmail
   };
 }
 
-export function getStoredGmailUrl(db: HedwigDb, mailId: string): string | undefined {
+export type StoredMessage = {
+  accountId: string;
+  gmailId: string;
+  account: string;
+  sender: string;
+  subject: string;
+  messageDate: string | null;
+  gmailUrl: string;
+};
+
+export function getStoredMessage(db: HedwigDb, mailId: string): StoredMessage | undefined {
   const parsed = parseMailId(mailId);
   if (!parsed) return undefined;
   const row = db.prepare(`
-    select account, thread_id as threadId from messages where account_id = ? and gmail_id = ?
-  `).get(parsed.accountId, parsed.gmailId) as { account: string; threadId: string } | undefined;
-  return row && buildGmailMessageUrl(row.account, row.threadId);
+    select account, sender, subject, message_date as messageDate, thread_id as threadId
+    from messages where account_id = ? and gmail_id = ?
+  `).get(parsed.accountId, parsed.gmailId) as
+    { account: string; sender: string; subject: string; messageDate: string | null; threadId: string } | undefined;
+  if (!row) return undefined;
+  const { threadId, ...message } = row;
+  return { ...parsed, ...message, gmailUrl: buildGmailMessageUrl(row.account, threadId) };
 }
 
 export function deleteExpiredEmailBodyCache(db: HedwigDb): number {
@@ -514,6 +529,7 @@ function migrate(db: HedwigDb): void {
   migrateNotificationOutbox(db);
   migrateTelegramStore(db);
   migrateCleanupStore(db);
+  migrateMailQuestionStore(db);
   deleteExpiredEmailBodyCache(db);
 }
 

@@ -438,8 +438,8 @@ async function verifyFeatures(): Promise<void> {
   assert.equal(sent.at(-1)!.text, '清理功能尚未启用。');
   Object.assign(options, { features: [{}, {
     handleCommand: (name: string, args: string) => name === 'cleanup' ? reply(`command ${args}`) : undefined,
-    handleCallback: (data: string) => data === 'feature:1' ? reply('callback') : undefined,
-    handleReply: (text: string, messageId: number) => reply(`reply ${messageId} ${text}`)
+    handleCallback: (data: string) => data === 'feature:1' ? reply('callback') : data === 'feature:2' ? { toast: 'toast' } : undefined,
+    handleReply: (text: string, messageId?: number) => reply(`reply ${messageId} ${text}`)
   }] });
   const editCount = edits.length;
   await dispatch([
@@ -449,9 +449,12 @@ async function verifyFeatures(): Promise<void> {
     command(updateId++, 'not a reply'),
     replyTo('to someone else', owner),
     replyTo('from someone else', bot, otherUser),
+    click(updateId++, 'toast', privateChat, owner, 'feature:2'),
+    command(updateId++, '@Hedwig_Test_Bot 这是什么'),
     replyTo('保留 3', bot)
   ]);
-  assert.deepEqual(calls, ['command now', 'run', 'callback', 'run', 'reply 7 保留 3', 'run']);
+  assert.equal(replies.at(-1)?.text, 'toast');
+  assert.deepEqual(calls, ['command now', 'run', 'callback', 'run', 'reply undefined 这是什么', 'run', 'reply 7 保留 3', 'run']);
   assert.equal(sent.at(-1)!.text, 'reply 7 保留 3');
   assert.deepEqual(edits.slice(editCount).map(({ text }) => text), ['callback']);
   Object.assign(options, { features: undefined });
