@@ -19,6 +19,7 @@ confirms each batch.
 - Seven-day local body cache with automatic expiry
 - Rule-based classification with optional OpenAI-compatible LLM support
 - Configurable summary language through `/summary_language`
+- Questions and answers about individual messages through the configured LLM
 - Optional AI-assisted inbox cleanup through `/cleanup`, with personal rules and undo
 
 ## Safety
@@ -138,6 +139,11 @@ list page. Urgent alerts also offer a details button and a Gmail link.
 - `/summary_language English` sets the language for newly generated summaries.
 
 - `/cleanup` suggests mail to move to Trash or archive; see below.
+- `问 AI` on a message detail page explains the message or summarizes what to do
+  next. You can also ask your own question by replying to an alert, a detail page,
+  or an earlier answer. Each answer suggests follow-up questions. This needs an
+  OpenAI-compatible model and uses the classifier's settings. Questions and
+  answers are kept in SQLite for 30 days.
 
 Digest views and buttons expire after seven days. When a body cache entry has
 expired, the message can still be opened in Gmail.
