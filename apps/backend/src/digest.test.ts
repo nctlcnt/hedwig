@@ -52,11 +52,10 @@ const messages = new Map<string, EmailMessage>([
 const cursors: Array<string | null> = [];
 let messageFetches = 0;
 const forbidden = new Set([
-  'markMessagesRead',
+  'trash',
+  'untrash',
   'removeFromInbox',
-  'trashMessages',
-  'getFollowupLabelId',
-  'getMessageLabels'
+  'returnToInbox'
 ]);
 const gateway = new Proxy({
   listAccounts: () => [{ id: 'primary', displayName: 'Primary' }],

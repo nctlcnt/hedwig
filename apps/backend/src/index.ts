@@ -1,8 +1,11 @@
 import cron from 'node-cron';
 import { reportProblem, problemMessage } from './alerts.js';
+import { createCleanupDecider } from './cleanup/decider.js';
+import { createCleanupService } from './cleanup/service.js';
 import { loadConfig } from './config.js';
 import { processUnreadMail, queueTodayDigest, runDailyDigest } from './digest.js';
 import { openDatabase, type HedwigDb } from './db.js';
+import { createGmailCleanupGateway } from './gateway/gmail-cleanup-gateway.js';
 import { createGmailMailGateway } from './gateway/gmail-mail-gateway.js';
 import type { MailGateway } from './gateway/mail-gateway.js';
 import type { Notifier } from './notifications/notifier.js';
@@ -46,6 +49,14 @@ async function main(): Promise<void> {
     }
 
     const wakeOutbox = createOutboxWake(db, notifier);
+    const cleanup = config.cleanup && createCleanupService(
+      db, createGmailCleanupGateway(config), createCleanupDecider(config.cleanup), notifier, {
+        accounts: config.google.accounts,
+        lookbackDays: config.cleanup.lookbackDays,
+        timezone: config.digest.timezone,
+        wakeOutbox
+      }
+    );
     const poller = await startTelegramPolling(db, api, notifier, {
       botUsername: bot.username,
       botId: bot.id,
@@ -53,16 +64,19 @@ async function main(): Promise<void> {
       chatId: config.telegram.chatId,
       timezone: config.digest.timezone,
       accounts: config.google.accounts,
-      wakeOutbox
+      wakeOutbox,
+      features: cleanup ? [cleanup] : []
     });
     let stopDaemon: (() => void) | undefined;
     function shutdown(): void {
       stopDaemon?.();
+      cleanup?.stop();
       poller.stop();
     }
     try {
       stopDaemon = scheduleDaemon(config, db, mailGateway, notifier, wakeOutbox);
       daemonStarted = true;
+      cleanup?.resume();
       process.once('SIGINT', shutdown);
       process.once('SIGTERM', shutdown);
       await poller.done;

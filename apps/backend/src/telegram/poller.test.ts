@@ -195,6 +195,7 @@ try {
   assert.equal(telegramOffset(db, bot.id, Date.now() + 8 * 24 * 60 * 60_000), undefined);
 
   await verifyDigestCommands();
+  await verifyFeatures();
   pollingError = new DeliveryError(409);
   const currentOffset = telegramOffset(db, bot.id);
   active = await startTelegramPolling(db, api, notifier, options);
@@ -410,6 +411,51 @@ async function verifyDigestCommands(): Promise<void> {
     offsets.length = 0;
     await commandDelivery;
   }
+}
+
+async function verifyFeatures(): Promise<void> {
+  let updateId = telegramOffset(db, bot.id)!;
+  const calls: string[] = [];
+  const reply = (call: string) => {
+    calls.push(call);
+    return { message: { text: call }, run() {
+      assert.equal(db.inTransaction, false);
+      calls.push('run');
+    } };
+  };
+  const replyTo = (text: string, from: typeof bot | typeof owner, sender = owner): Update => {
+    const update = command(updateId++, text, privateChat, sender);
+    const source = { message_id: 7, date: 1, chat: privateChat, from, text: 'Hedwig', reply_to_message: undefined };
+    return { ...update, message: { ...update.message!, reply_to_message: source } } as Update;
+  };
+  const dispatch = async (updates: Update[]): Promise<void> => {
+    batches.push(updates);
+    await runBatch();
+    await commandDelivery;
+  };
+
+  await dispatch([command(updateId++, '/cleanup')]);
+  assert.equal(sent.at(-1)!.text, '清理功能尚未启用。');
+  Object.assign(options, { features: [{}, {
+    handleCommand: (name: string, args: string) => name === 'cleanup' ? reply(`command ${args}`) : undefined,
+    handleCallback: (data: string) => data === 'feature:1' ? reply('callback') : undefined,
+    handleReply: (text: string, messageId: number) => reply(`reply ${messageId} ${text}`)
+  }] });
+  const editCount = edits.length;
+  await dispatch([
+    command(updateId++, '/cleanup now'),
+    click(updateId++, 'other-user', privateChat, otherUser, 'feature:1'),
+    click(updateId++, 'feature', privateChat, owner, 'feature:1'),
+    command(updateId++, 'not a reply'),
+    replyTo('to someone else', owner),
+    replyTo('from someone else', bot, otherUser),
+    replyTo('保留 3', bot)
+  ]);
+  assert.deepEqual(calls, ['command now', 'run', 'callback', 'run', 'reply 7 保留 3', 'run']);
+  assert.equal(sent.at(-1)!.text, 'reply 7 保留 3');
+  assert.deepEqual(edits.slice(editCount).map(({ text }) => text), ['callback']);
+  Object.assign(options, { features: undefined });
+  offsets.length = 0;
 }
 
 function countJobs(kind: string): number {

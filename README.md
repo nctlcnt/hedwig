@@ -3,8 +3,10 @@
 A personal Gmail digest assistant delivered through a private Telegram bot chat.
 
 Hedwig reads new inbox mail, classifies it, stores workflow state in SQLite, and
-delivers realtime alerts and daily digests to the owner's Telegram chat. Gmail access is
-read-only: mailbox state is never used as Hedwig's workflow state.
+delivers realtime alerts and daily digests to the owner's Telegram chat. Syncing and
+digests only read Gmail: mailbox state is never used as Hedwig's workflow state.
+An optional cleanup command can move mail to Trash or archive it after the owner
+confirms each batch.
 
 ## Features
 
@@ -17,10 +19,11 @@ read-only: mailbox state is never used as Hedwig's workflow state.
 - Seven-day local body cache with automatic expiry
 - Rule-based classification with optional OpenAI-compatible LLM support
 - Configurable summary language through `/summary_language`
+- Optional AI-assisted inbox cleanup through `/cleanup`, with personal rules and undo
 
 ## Safety
 
-Hedwig uses the following Gmail OAuth scope:
+By default, Hedwig uses the following Gmail OAuth scope:
 
 ```text
 https://www.googleapis.com/auth/gmail.readonly
@@ -28,6 +31,11 @@ https://www.googleapis.com/auth/gmail.readonly
 
 It reads inbox history, metadata, and message bodies. It does not mark messages
 read, star, label, archive, trash, reply, send, or permanently delete them.
+
+Setting `CLEANUP_ENABLED=true` adds one exception. `/cleanup` can move messages to
+Trash, archive them, and undo both, but only for a batch that the owner confirmed
+in Telegram. This needs the wider `gmail.modify` scope. Hedwig still never replies,
+sends, or permanently deletes mail; Gmail itself empties Trash after about 30 days.
 Suppressed junk and one-time codes remain unchanged in Gmail.
 
 ## Requirements
@@ -88,6 +96,9 @@ The main settings are:
 | `DIGEST_CRON` | Daily digest cron expression |
 | `DIGEST_PROCESS_CRON` | Gmail History polling cron expression |
 | `SQLITE_PATH` | SQLite database path |
+| `CLEANUP_ENABLED` | Enable `/cleanup` and its Gmail changes; default `false` |
+| `CLEANUP_GEMINI_API_KEY` | Gemini API key for cleanup decisions |
+| `CLEANUP_LOOKBACK_DAYS` | Age limit of mail that cleanup checks; default `30` |
 
 Account IDs must remain stable because they are part of the SQLite
 deduplication keys.
@@ -126,8 +137,39 @@ list page. Urgent alerts also offer a details button and a Gmail link.
   number of queued deliveries.
 - `/summary_language English` sets the language for newly generated summaries.
 
+- `/cleanup` suggests mail to move to Trash or archive; see below.
+
 Digest views and buttons expire after seven days. When a body cache entry has
 expired, the message can still be opened in Gmail.
+
+### Inbox cleanup
+
+Cleanup is off by default. To enable it:
+
+1. Set `CLEANUP_ENABLED=true` in `.env`. The Gemini Decisions API key comes from
+   `CLEANUP_GEMINI_API_KEY`, or from `CLASSIFIER_API_KEY` when the classifier
+   already uses the Gemini API.
+2. Run `npm run google:auth -- <account_id> "<Display Name>"` for every account
+   that was authorized with `gmail.readonly`. Accounts without `gmail.modify` are
+   skipped and named in the `/cleanup` reply.
+3. Restart the daemon.
+
+`/cleanup` checks Inbox mail that Hedwig classified in the last
+`CLEANUP_LOOKBACK_DAYS` days (default 30), except mail from the last 24 hours and
+starred mail. Each run checks at most about 200 new messages and sends up to 20
+suggestions for Trash and 20 for archiving. Tap the numbers to keep, or reply to
+the list with, for example, `保留 3 7`; then confirm. Only the rest of that batch
+is changed. Kept mail is not suggested again.
+
+- `/cleanup_rule <text>` adds a plain-language rule, such as
+  `/cleanup_rule 不要删除 Steam 的邮件`. Choose whether matching mail is kept,
+  suggested for Trash, or suggested for archiving.
+- `/cleanup_rules` lists, changes, and deletes rules. A keep rule always wins.
+
+Message content and rules are sent to the Gemini Decisions API, which is a
+preview product. On Google's free tier, submitted content may be used to improve
+Google products. Each message is judged alone, so a bill paid elsewhere is not
+recognized as paid.
 
 ## Commands
 

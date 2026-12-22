@@ -1,18 +1,32 @@
 # Hedwig backend
 
-Node service for a read-only multi-account Gmail digest, Telegram delivery, and classifier providers.
+Node service for a multi-account Gmail digest, Telegram delivery, and classifier providers.
 
 Hedwig's mail flow depends on the internal `MailGateway` boundary instead of importing Gmail API helpers directly. The current gateway implementation is still Gmail-backed and uses the same OAuth/config/token files, but the product layer now treats personal mail access as a replaceable adapter.
 
 New inbox mail is discovered through the Gmail History API: a per-account `historyId` cursor is stored in SQLite (`sync_state`) and each run pulls only the messages added since that cursor, independent of read/star/label state. The first run (or an expired cursor) bootstraps from the recent `GMAIL_LOOKBACK_HOURS` window. Which messages have already been handled is tracked in SQLite (`message_classifications`), not by the Gmail read flag, so processed mail can be left unread/in-inbox without being reprocessed, and the cursor only advances after a run finishes cleanly. Scheduled digests read today's stored handling results from SQLite rather than doing a fresh inbox classification pass.
 
-Gmail is intentionally read-only:
+Syncing and digests are intentionally read-only:
 
 - History cursor discovers new Inbox messages.
 - SQLite tracks processing, suppression and delivery state.
 - Junk and disposable codes receive the DB-only `suppress` outcome and are
   omitted from Telegram output.
-- Hedwig never changes Gmail read, star, label, Inbox or Trash state.
+- `MailGateway` has no method that changes Gmail.
+
+Cleanup (`src/cleanup/`) is the only exception and is off unless
+`CLEANUP_ENABLED=true`. It uses the separate `CleanupMailGateway`, which can only
+trash, untrash, archive and return messages to the Inbox:
+
+- `decider.ts` asks the Gemini Decisions API one `choice` question per message,
+  plus one `noul` question per rule. Low-probability answers mean keep. The
+  thresholds are starting points and were not calibrated on real mail.
+- `service.ts` scans in the background, records each judgement once in
+  `cleanup_decisions`, and applies a batch only after the owner confirms it.
+  Labels are checked again immediately before each change.
+- `cleanup_batches` and `cleanup_items` are the audit record. A confirmed batch
+  that was interrupted resumes when the daemon starts.
+- Changing a rule discards judgements that the owner has not acted on.
 
 Current providers:
 
@@ -27,7 +41,7 @@ npm run digest:daemon
 npm run google:auth
 ```
 
-`digest:daemon` processes Gmail History updates every `DIGEST_PROCESS_CRON` interval, defaulting to `*/5 * * * *`, and sends the daily digest at `DIGEST_CRON`. Action-classified messages are pushed immediately to the owner's Telegram chat. Every digest and alert is first written to the SQLite outbox (`notification_outbox`) in the same transaction as the classification, then delivered by a worker that retries network errors, 5xx and 429 responses with backoff, so a failed send never causes mail to be reclassified. Gmail mailbox state is never changed.
+`digest:daemon` processes Gmail History updates every `DIGEST_PROCESS_CRON` interval, defaulting to `*/5 * * * *`, and sends the daily digest at `DIGEST_CRON`. Action-classified messages are pushed immediately to the owner's Telegram chat. Every digest and alert is first written to the SQLite outbox (`notification_outbox`) in the same transaction as the classification, then delivered by a worker that retries network errors, 5xx and 429 responses with backoff, so a failed send never causes mail to be reclassified. These jobs never change Gmail mailbox state.
 
 The owner can use `/summary_language <language>` in the Telegram chat to set
 the language for future LLM-generated message summaries, attention points, and
@@ -51,7 +65,7 @@ npm run messaging:check        # validate Telegram credentials, polling mode and
 npm run cleanup                # delete expired SQLite body/link cache rows
 ```
 
-There is no unread-state backfill or Gmail cleanup path. Bootstrap and
+There is no unread-state backfill, and `npm run cleanup` does not touch Gmail. Bootstrap and
 cursor-expiry recovery use the bounded `GMAIL_LOOKBACK_HOURS` window without
 modifying the mailbox.
 
